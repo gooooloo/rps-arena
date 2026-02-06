@@ -33,14 +33,6 @@ COLORS = {ROCK: (180, 180, 190), PAPER: (50, 200, 50), SCISSORS: (255, 50, 50)}
 LABELS = {ROCK: "R", PAPER: "P", SCISSORS: "S"}
 DISPLAY_NAMES = {ROCK: "Rock", PAPER: "Paper", SCISSORS: "Scissors"}
 
-# Each type spawns clustered around a corner (triangle layout)
-SPAWN_CENTERS = {
-    ROCK:     (ARENA_W // 2, ARENA_H - 80),  # bottom center
-    PAPER:    (80, 80),                        # top-left
-    SCISSORS: (ARENA_W - 80, 80),              # top-right
-}
-SPAWN_SPREAD = 30  # how far apart within cluster
-
 # Distinct shapes: rock=circle, paper=square, scissors=diamond
 SHAPES = {ROCK: "circle", PAPER: "square", SCISSORS: "diamond"}
 
@@ -50,11 +42,8 @@ class Creature:
 
     def __init__(self, kind: str, vx: float, vy: float):
         self.kind = kind
-        cx, cy = SPAWN_CENTERS[kind]
-        self.x = cx + random.uniform(-SPAWN_SPREAD, SPAWN_SPREAD)
-        self.y = cy + random.uniform(-SPAWN_SPREAD, SPAWN_SPREAD)
-        self.x = max(RADIUS, min(ARENA_W - RADIUS, self.x))
-        self.y = max(RADIUS, min(ARENA_H - RADIUS, self.y))
+        self.x = random.uniform(RADIUS, ARENA_W - RADIUS)
+        self.y = random.uniform(RADIUS, ARENA_H - RADIUS)
         self.vx = vx
         self.vy = vy
 
