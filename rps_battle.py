@@ -17,6 +17,7 @@ CHART_H = 150
 WIDTH, HEIGHT = ARENA_W, ARENA_H + HUD_HEIGHT + CHART_H
 NUM_EACH = 25
 RADIUS = 12
+COLLISION_DIST_SQ = (RADIUS * 2) ** 2
 MIN_SPEED, MAX_SPEED = 60, 150
 FPS = 60
 BG_COLOR = (15, 15, 25)
@@ -70,7 +71,7 @@ class Creature:
 def check_collision(a: Creature, b: Creature) -> bool:
     dx = a.x - b.x
     dy = a.y - b.y
-    return dx * dx + dy * dy < (RADIUS * 2) ** 2
+    return dx * dx + dy * dy < COLLISION_DIST_SQ
 
 
 def resolve_collision(a: Creature, b: Creature):
@@ -133,7 +134,7 @@ def build_grid(creatures, cell_size):
     return grid
 
 
-def draw_chart(surf, history, chart_font):
+def draw_chart(surf, history, chart_statics):
     """Draw a population history line chart onto an off-screen surface."""
     pad_x, pad_y = 40, 10
     chart_x = pad_x
@@ -146,19 +147,17 @@ def draw_chart(surf, history, chart_font):
     # Separator line at top
     pygame.draw.line(surf, (80, 80, 100), (0, 0), (WIDTH, 0), 2)
 
-    # Title
-    title = chart_font.render("Population", True, (200, 200, 210))
+    # Title (pre-rendered)
+    title = chart_statics["title"]
     surf.blit(title, ((WIDTH - title.get_width()) // 2, 2))
 
     # Chart border
     pygame.draw.rect(surf, (60, 60, 80), (chart_x, chart_y, chart_w, chart_h), 1)
 
-    # Y-axis labels
+    # Y-axis labels (pre-rendered)
     total = NUM_EACH * 3
-    for frac in (0, 0.5, 1.0):
-        val = int(total * (1 - frac))
+    for frac, lbl in chart_statics["y_labels"]:
         y = chart_y + int(chart_h * frac)
-        lbl = chart_font.render(str(val), True, (120, 120, 140))
         surf.blit(lbl, (chart_x - lbl.get_width() - 4, y - lbl.get_height() // 2))
         pygame.draw.line(surf, (50, 50, 65), (chart_x, y), (chart_x + chart_w, y), 1)
 
@@ -180,7 +179,7 @@ def draw_chart(surf, history, chart_font):
 
 def main():
     pygame.init()
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.HWSURFACE | pygame.DOUBLEBUF)
     pygame.display.set_caption("✂️🪨📃 Rock Paper Scissors Battle")
     clock = pygame.time.Clock()
 
@@ -188,6 +187,17 @@ def main():
     hud_font = pygame.font.SysFont("Arial,Helvetica", 22, bold=True)
     win_font = pygame.font.SysFont("Arial,Helvetica", 52, bold=True)
     chart_font = pygame.font.SysFont("Arial,Helvetica", 14)
+
+    # Pre-render chart static elements (title + Y-axis labels)
+    total = NUM_EACH * 3
+    chart_statics = {
+        "title": chart_font.render("Population", True, (200, 200, 210)),
+        "y_labels": [],
+    }
+    for frac in (0, 0.5, 1.0):
+        val = int(total * (1 - frac))
+        lbl = chart_font.render(str(val), True, (120, 120, 140))
+        chart_statics["y_labels"].append((frac, lbl))
 
     # Pre-render sprite for each creature type (shape + outline + label)
     sprite_cache = {}
@@ -242,6 +252,18 @@ def main():
     btn_w, btn_h = btn_text.get_width() + 20, btn_text.get_height() + 8
     btn_rect = pygame.Rect(WIDTH - btn_w - 120, ARENA_H + (HUD_HEIGHT - btn_h) // 2, btn_w, btn_h)
 
+    # HUD text cache
+    prev_counts = None
+    cached_hud_labels = {}
+
+    # FPS text cache
+    fps_update_counter = 0
+    cached_fps_text = hud_font.render("FPS: 0", True, (160, 160, 180))
+
+    # Win screen cache
+    cached_winner = None
+    cached_win_surfaces = None
+
     running = True
 
     while running:
@@ -259,6 +281,9 @@ def main():
                     history = reset_history()
                     chart_surface.fill((25, 25, 35))
                     chart_frame_counter = 0
+                    prev_counts = None
+                    cached_winner = None
+                    cached_win_surfaces = None
 
         # Update positions
         for c in creatures:
@@ -268,21 +293,18 @@ def main():
         grid = build_grid(creatures, cell_size)
         checked = set()
         for (gx, gy), cell in grid.items():
-            # Check this cell and neighbors
-            neighbors = []
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    neighbors.extend(grid.get((gx + dx, gy + dy), []))
-            for i, a in enumerate(cell):
-                for b in neighbors:
-                    if a is b:
-                        continue
-                    pair = (id(a), id(b)) if id(a) < id(b) else (id(b), id(a))
-                    if pair in checked:
-                        continue
-                    checked.add(pair)
-                    if check_collision(a, b):
-                        resolve_collision(a, b)
+            for a in cell:
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for b in grid.get((gx + dx, gy + dy), ()):
+                            if a is b:
+                                continue
+                            pair = (id(a), id(b)) if id(a) < id(b) else (id(b), id(a))
+                            if pair in checked:
+                                continue
+                            checked.add(pair)
+                            if check_collision(a, b):
+                                resolve_collision(a, b)
 
         # --- Draw ---
         screen.fill(BG_COLOR)
@@ -303,7 +325,7 @@ def main():
             chart_frame_counter = 0
             for kind in (ROCK, PAPER, SCISSORS):
                 history[kind].append(counts[kind])
-            draw_chart(chart_surface, history, chart_font)
+            draw_chart(chart_surface, history, chart_statics)
         screen.blit(chart_surface, (0, ARENA_H + HUD_HEIGHT))
 
         # HUD in dedicated area below arena
@@ -311,9 +333,14 @@ def main():
         pygame.draw.line(screen, (80, 80, 100), (0, ARENA_H), (WIDTH, ARENA_H), 2)
         hud_x = 10
         hud_y = ARENA_H + 8
+        if counts != prev_counts:
+            prev_counts = dict(counts)
+            for kind in (ROCK, PAPER, SCISSORS):
+                cached_hud_labels[kind] = hud_font.render(
+                    f" {DISPLAY_NAMES[kind]}: {counts[kind]}", True, COLORS[kind])
         for kind in (ROCK, PAPER, SCISSORS):
             pygame.draw.circle(screen, COLORS[kind], (hud_x + 10, hud_y + 12), 8)
-            label = hud_font.render(f" {DISPLAY_NAMES[kind]}: {counts[kind]}", True, COLORS[kind])
+            label = cached_hud_labels[kind]
             screen.blit(label, (hud_x + 20, hud_y))
             hud_x += label.get_width() + 40
 
@@ -325,21 +352,28 @@ def main():
         pygame.draw.rect(screen, (120, 120, 140), btn_rect, 1, border_radius=4)
         screen.blit(btn_text, (btn_rect.x + 10, btn_rect.y + 4))
 
-        # FPS display
-        fps_text = hud_font.render(f"FPS: {int(clock.get_fps())}", True, (160, 160, 180))
-        screen.blit(fps_text, (WIDTH - fps_text.get_width() - 10, hud_y))
+        # FPS display (throttled to every 30 frames)
+        fps_update_counter += 1
+        if fps_update_counter >= 30:
+            fps_update_counter = 0
+            cached_fps_text = hud_font.render(f"FPS: {int(clock.get_fps())}", True, (160, 160, 180))
+        screen.blit(cached_fps_text, (WIDTH - cached_fps_text.get_width() - 10, hud_y))
 
         # Check for winner
         alive_types = [k for k, v in counts.items() if v > 0]
         if len(alive_types) == 1:
             winner = alive_types[0]
-            win_text = f"{DISPLAY_NAMES[winner].upper()} WINS!"
-            win_surface = win_font.render(win_text, True, COLORS[winner])
-            rect = win_surface.get_rect(center=(ARENA_W // 2, ARENA_H // 2))
-            backdrop = pygame.Surface((rect.width + 40, rect.height + 20), pygame.SRCALPHA)
-            backdrop.fill((0, 0, 0, 180))
-            screen.blit(backdrop, (rect.x - 20, rect.y - 10))
-            screen.blit(win_surface, rect)
+            if cached_winner != winner:
+                cached_winner = winner
+                win_text = f"{DISPLAY_NAMES[winner].upper()} WINS!"
+                win_surface = win_font.render(win_text, True, COLORS[winner])
+                rect = win_surface.get_rect(center=(ARENA_W // 2, ARENA_H // 2))
+                backdrop = pygame.Surface((rect.width + 40, rect.height + 20), pygame.SRCALPHA)
+                backdrop.fill((0, 0, 0, 180))
+                cached_win_surfaces = (backdrop, (rect.x - 20, rect.y - 10),
+                                       win_surface, rect)
+            screen.blit(cached_win_surfaces[0], cached_win_surfaces[1])
+            screen.blit(cached_win_surfaces[2], cached_win_surfaces[3])
 
         pygame.display.flip()
 
