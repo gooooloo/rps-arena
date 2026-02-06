@@ -10,12 +10,15 @@ import math
 import sys
 
 # --- Config ---
-WIDTH, HEIGHT = 900, 700
+HUD_HEIGHT = 40
+ARENA_W, ARENA_H = 900, 700
+WIDTH, HEIGHT = ARENA_W, ARENA_H + HUD_HEIGHT
 NUM_EACH = 25
 RADIUS = 12
 MIN_SPEED, MAX_SPEED = 60, 150
 FPS = 60
 BG_COLOR = (15, 15, 25)
+HUD_BG = (30, 30, 40)
 
 ROCK = "rock"
 PAPER = "paper"
@@ -24,22 +27,34 @@ SCISSORS = "scissors"
 # Winner beats loser: loser converts to winner's type
 BEATS = {SCISSORS: PAPER, PAPER: ROCK, ROCK: SCISSORS}
 
-COLORS = {ROCK: (160, 160, 170), PAPER: (100, 200, 100), SCISSORS: (255, 80, 80)}
+COLORS = {ROCK: (180, 180, 190), PAPER: (50, 200, 50), SCISSORS: (255, 50, 50)}
 LABELS = {ROCK: "R", PAPER: "P", SCISSORS: "S"}
 DISPLAY_NAMES = {ROCK: "Rock", PAPER: "Paper", SCISSORS: "Scissors"}
+
+# Each type spawns clustered around a corner (triangle layout)
+SPAWN_CENTERS = {
+    ROCK:     (ARENA_W // 2, ARENA_H - 80),  # bottom center
+    PAPER:    (80, 80),                        # top-left
+    SCISSORS: (ARENA_W - 80, 80),              # top-right
+}
+SPAWN_SPREAD = 30  # how far apart within cluster
+
+# Distinct shapes: rock=circle, paper=square, scissors=diamond
+SHAPES = {ROCK: "circle", PAPER: "square", SCISSORS: "diamond"}
 
 
 class Creature:
     __slots__ = ("x", "y", "vx", "vy", "kind")
 
-    def __init__(self, kind: str):
+    def __init__(self, kind: str, vx: float, vy: float):
         self.kind = kind
-        self.x = random.uniform(RADIUS, WIDTH - RADIUS)
-        self.y = random.uniform(RADIUS, HEIGHT - RADIUS)
-        angle = random.uniform(0, 2 * math.pi)
-        speed = random.uniform(MIN_SPEED, MAX_SPEED)
-        self.vx = math.cos(angle) * speed
-        self.vy = math.sin(angle) * speed
+        cx, cy = SPAWN_CENTERS[kind]
+        self.x = cx + random.uniform(-SPAWN_SPREAD, SPAWN_SPREAD)
+        self.y = cy + random.uniform(-SPAWN_SPREAD, SPAWN_SPREAD)
+        self.x = max(RADIUS, min(WIDTH - RADIUS, self.x))
+        self.y = max(RADIUS, min(HEIGHT - RADIUS, self.y))
+        self.vx = vx
+        self.vy = vy
 
     def update(self, dt: float):
         self.x += self.vx * dt
@@ -49,15 +64,15 @@ class Creature:
         if self.x < RADIUS:
             self.x = RADIUS
             self.vx = abs(self.vx)
-        elif self.x > WIDTH - RADIUS:
-            self.x = WIDTH - RADIUS
+        elif self.x > ARENA_W - RADIUS:
+            self.x = ARENA_W - RADIUS
             self.vx = -abs(self.vx)
 
         if self.y < RADIUS:
             self.y = RADIUS
             self.vy = abs(self.vy)
-        elif self.y > HEIGHT - RADIUS:
-            self.y = HEIGHT - RADIUS
+        elif self.y > ARENA_H - RADIUS:
+            self.y = ARENA_H - RADIUS
             self.vy = -abs(self.vy)
 
 
@@ -137,11 +152,15 @@ def main():
     hud_font = pygame.font.SysFont("Arial,Helvetica", 22, bold=True)
     win_font = pygame.font.SysFont("Arial,Helvetica", 52, bold=True)
 
-    # Spawn creatures
+    # Spawn creatures — each kind shares one random direction, same speed
     creatures = []
+    speed = (MIN_SPEED + MAX_SPEED) / 2
     for kind in (ROCK, PAPER, SCISSORS):
+        angle = random.uniform(0, 2 * math.pi)
+        vx = math.cos(angle) * speed
+        vy = math.sin(angle) * speed
         for _ in range(NUM_EACH):
-            creatures.append(Creature(kind))
+            creatures.append(Creature(kind, vx, vy))
 
     cell_size = RADIUS * 4
     running = True
@@ -185,23 +204,37 @@ def main():
 
         for c in creatures:
             color = COLORS[c.kind]
-            pos = (int(c.x), int(c.y))
-            pygame.draw.circle(screen, color, pos, RADIUS)
-            pygame.draw.circle(screen, (255, 255, 255), pos, RADIUS, 2)
+            ix, iy = int(c.x), int(c.y)
+            shape = SHAPES[c.kind]
+            r = RADIUS
+            if shape == "circle":
+                pygame.draw.circle(screen, color, (ix, iy), r)
+                pygame.draw.circle(screen, (255, 255, 255), (ix, iy), r, 2)
+            elif shape == "square":
+                rect = pygame.Rect(ix - r, iy - r, r * 2, r * 2)
+                pygame.draw.rect(screen, color, rect)
+                pygame.draw.rect(screen, (255, 255, 255), rect, 2)
+            elif shape == "diamond":
+                pts = [(ix, iy - r), (ix + r, iy), (ix, iy + r), (ix - r, iy)]
+                pygame.draw.polygon(screen, color, pts)
+                pygame.draw.polygon(screen, (255, 255, 255), pts, 2)
             text = label_font.render(LABELS[c.kind], True, (255, 255, 255))
-            rect = text.get_rect(center=pos)
-            screen.blit(text, rect)
+            screen.blit(text, text.get_rect(center=(ix, iy)))
 
         # HUD: count of each type
         counts = {ROCK: 0, PAPER: 0, SCISSORS: 0}
         for c in creatures:
             counts[c.kind] += 1
 
+        # HUD in dedicated area below arena
+        pygame.draw.rect(screen, HUD_BG, (0, ARENA_H, WIDTH, HUD_HEIGHT))
+        pygame.draw.line(screen, (80, 80, 100), (0, ARENA_H), (WIDTH, ARENA_H), 2)
         hud_x = 10
+        hud_y = ARENA_H + 8
         for kind in (ROCK, PAPER, SCISSORS):
-            pygame.draw.circle(screen, COLORS[kind], (hud_x + 10, 18), 8)
+            pygame.draw.circle(screen, COLORS[kind], (hud_x + 10, hud_y + 12), 8)
             label = hud_font.render(f" {DISPLAY_NAMES[kind]}: {counts[kind]}", True, COLORS[kind])
-            screen.blit(label, (hud_x + 20, 6))
+            screen.blit(label, (hud_x + 20, hud_y))
             hud_x += label.get_width() + 40
 
         # Check for winner
