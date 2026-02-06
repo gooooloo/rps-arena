@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pip3 install:*)",
+      "Bash(python3:*)",
+      "Bash(git add:*)",
+      "Bash(git commit -m \"$\\(cat <<''EOF''\nAdd Rock-Paper-Scissors battle royale simulation\n\n2D physics engine with 75 creatures \\(25 each of rock, paper, scissors\\)\nthat bounce around and convert opponents on collision following RPS rules.\nUses spatial hash grid for efficient collision detection.\n\nCo-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>\nEOF\n\\)\")",
+      "Bash(git commit:*)",
+      "Bash(python:*)"
+    ]
+  }
+}
