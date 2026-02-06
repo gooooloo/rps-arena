@@ -41,45 +41,81 @@ WALL_LOW = np.array([RADIUS, RADIUS], dtype=np.float64)
 WALL_HIGH = np.array([ARENA_W - RADIUS, ARENA_H - RADIUS], dtype=np.float64)
 
 
-def draw_chart(surf, history, chart_statics):
-    """Draw a population history line chart onto an off-screen surface."""
-    pad_x, pad_y = 40, 10
-    chart_x = pad_x
-    chart_y = pad_y + 16  # room for title
-    chart_w = WIDTH - pad_x * 2
-    chart_h = CHART_H - pad_y * 2 - 16
+def _smooth_downsample(data, max_points):
+    """Downsample data to max_points using block averaging for smooth curves."""
+    n = len(data)
+    if n <= max_points:
+        return data
+    # Block-average: split into max_points equal blocks
+    indices = np.linspace(0, n, max_points + 1, dtype=np.int32)
+    out = np.empty(max_points, dtype=np.float64)
+    for i in range(max_points):
+        out[i] = data[indices[i]:indices[i + 1]].mean()
+    return out
 
-    # Background
-    surf.fill((25, 25, 35))
-    # Separator line at top
-    pygame.draw.line(surf, (80, 80, 100), (0, 0), (WIDTH, 0), 2)
 
-    # Title (pre-rendered)
-    title = chart_statics["title"]
-    surf.blit(title, ((WIDTH - title.get_width()) // 2, 2))
+def _draw_chart_region(surf, rx, ry, rw, rh, title_surf, history, y_labels,
+                       line_width=2, smooth=False):
+    """Draw a population line chart in a specific region of the surface."""
+    pad_x, pad_y = 34, 4
+    chart_x = rx + pad_x
+    chart_y = ry + pad_y + 14
+    chart_w = rw - pad_x * 2
+    chart_h = rh - pad_y * 2 - 14
+
+    # Title
+    surf.blit(title_surf, (rx + (rw - title_surf.get_width()) // 2, ry + 2))
 
     # Chart border
     pygame.draw.rect(surf, (60, 60, 80), (chart_x, chart_y, chart_w, chart_h), 1)
 
-    # Y-axis labels (pre-rendered)
-    total = N
-    for frac, lbl in chart_statics["y_labels"]:
+    # Y-axis labels + grid lines
+    for frac, lbl in y_labels:
         y = chart_y + int(chart_h * frac)
-        surf.blit(lbl, (chart_x - lbl.get_width() - 4, y - lbl.get_height() // 2))
+        surf.blit(lbl, (chart_x - lbl.get_width() - 3, y - lbl.get_height() // 2))
         pygame.draw.line(surf, (50, 50, 65), (chart_x, y), (chart_x + chart_w, y), 1)
 
-    # Draw lines for each type (vectorized point generation)
+    # Draw lines
     n = len(history[0])
     if n < 2:
         return
-
-    scale_x = chart_w / max(n - 1, 1)
+    total = N
+    # Smooth/downsample to chart pixel width when data exceeds it
+    max_pts = chart_w if smooth else n
     for kind in range(3):
-        data = np.asarray(history[kind])
-        xs = chart_x + (np.arange(n) * scale_x).astype(np.int32)
-        ys = chart_y + chart_h - (data * chart_h // total).astype(np.int32)
+        data = np.asarray(history[kind], dtype=np.float64)
+        if smooth and n > max_pts:
+            data = _smooth_downsample(data, max_pts)
+        pts = len(data)
+        scale_x = chart_w / max(pts - 1, 1)
+        xs = chart_x + (np.arange(pts) * scale_x).astype(np.int32)
+        ys = chart_y + chart_h - (data * chart_h / total).astype(np.int32)
         points = np.column_stack((xs, ys)).tolist()
-        pygame.draw.lines(surf, KIND_COLORS[kind], False, points, 2)
+        pygame.draw.lines(surf, KIND_COLORS[kind], False, points, line_width)
+
+
+def draw_charts(surf, recent_history, full_history, chart_statics):
+    """Draw two charts: large recent + small full overview."""
+    surf.fill((25, 25, 35))
+    pygame.draw.line(surf, (80, 80, 100), (0, 0), (WIDTH, 0), 2)
+
+    mini_w = 360
+    gap = 16
+    main_w = WIDTH - mini_w - gap
+
+    # Large recent chart (left)
+    _draw_chart_region(surf, 0, 0, main_w, CHART_H,
+                       chart_statics["title_recent"], recent_history,
+                       chart_statics["y_labels"], line_width=2)
+
+    # Separator line between charts
+    sep_x = main_w + gap // 2
+    pygame.draw.line(surf, (60, 60, 80), (sep_x, 8), (sep_x, CHART_H - 8), 1)
+
+    # Small overview chart (right) — smoothed when data grows large
+    _draw_chart_region(surf, main_w + gap, 0, mini_w, CHART_H,
+                       chart_statics["title_full"], full_history,
+                       chart_statics["y_labels_mini"], line_width=1, smooth=True)
 
 
 def main():
@@ -100,15 +136,20 @@ def main():
     win_font = pygame.font.SysFont("Arial,Helvetica", 52, bold=True)
     chart_font = pygame.font.SysFont("Arial,Helvetica", 14)
 
-    # Pre-render chart static elements (title + Y-axis labels)
+    # Pre-render chart static elements (titles + Y-axis labels)
+    mini_chart_font = pygame.font.SysFont("Arial,Helvetica", 12)
     chart_statics = {
-        "title": chart_font.render("Population", True, (200, 200, 210)),
+        "title_recent": chart_font.render("Population (Recent)", True, (200, 200, 210)),
+        "title_full": mini_chart_font.render("Overview (All)", True, (180, 180, 190)),
         "y_labels": [],
+        "y_labels_mini": [],
     }
     for frac in (0, 0.5, 1.0):
         val = int(N * (1 - frac))
         lbl = chart_font.render(str(val), True, (120, 120, 140))
         chart_statics["y_labels"].append((frac, lbl))
+        lbl_mini = mini_chart_font.render(str(val), True, (100, 100, 120))
+        chart_statics["y_labels_mini"].append((frac, lbl_mini))
 
     # Pre-render sprite for each creature type (shape + outline + label)
     sprite_cache = []
@@ -168,9 +209,13 @@ def main():
     def reset_history():
         return [deque(maxlen=max_points) for _ in range(3)]
 
+    def reset_full_history():
+        return [[] for _ in range(3)]
+
     pos, vel, kinds = spawn_creatures()
     max_points = ARENA_W - 80
     history = reset_history()
+    full_history = reset_full_history()
     chart_surface = pygame.Surface((WIDTH, CHART_H)).convert()
     chart_frame_counter = 0
     CHART_UPDATE_INTERVAL = 3
@@ -214,6 +259,7 @@ def main():
                 if btn_rect.collidepoint(event.pos):
                     pos, vel, kinds = spawn_creatures()
                     history = reset_history()
+                    full_history = reset_full_history()
                     chart_surface.fill((25, 25, 35))
                     chart_frame_counter = 0
                     prev_counts = None
@@ -292,13 +338,15 @@ def main():
         # Count each type
         counts_arr = np.bincount(kinds, minlength=3)
 
-        # Record history and draw chart (throttled)
+        # Record history and draw charts (throttled)
         chart_frame_counter += 1
         if chart_frame_counter >= CHART_UPDATE_INTERVAL:
             chart_frame_counter = 0
             for kind in range(3):
-                history[kind].append(int(counts_arr[kind]))
-            draw_chart(chart_surface, history, chart_statics)
+                val = int(counts_arr[kind])
+                history[kind].append(val)
+                full_history[kind].append(val)
+            draw_charts(chart_surface, history, full_history, chart_statics)
         screen.blit(chart_surface, (0, ARENA_H + HUD_HEIGHT))
 
         # HUD
