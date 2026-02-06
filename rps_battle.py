@@ -1,0 +1,226 @@
+"""
+Rock-Paper-Scissors Battle Royale
+剪刀✂️ > 布📃 > 石头🪨 > 剪刀✂️
+Each type has 25 creatures. On collision, the loser converts to the winner's type.
+"""
+
+import pygame
+import random
+import math
+import sys
+
+# --- Config ---
+WIDTH, HEIGHT = 900, 700
+NUM_EACH = 25
+RADIUS = 12
+MIN_SPEED, MAX_SPEED = 60, 150
+FPS = 60
+BG_COLOR = (15, 15, 25)
+
+ROCK = "rock"
+PAPER = "paper"
+SCISSORS = "scissors"
+
+# Winner beats loser: loser converts to winner's type
+BEATS = {SCISSORS: PAPER, PAPER: ROCK, ROCK: SCISSORS}
+
+COLORS = {ROCK: (160, 160, 170), PAPER: (100, 200, 100), SCISSORS: (255, 80, 80)}
+LABELS = {ROCK: "R", PAPER: "P", SCISSORS: "S"}
+DISPLAY_NAMES = {ROCK: "Rock", PAPER: "Paper", SCISSORS: "Scissors"}
+
+
+class Creature:
+    __slots__ = ("x", "y", "vx", "vy", "kind")
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.x = random.uniform(RADIUS, WIDTH - RADIUS)
+        self.y = random.uniform(RADIUS, HEIGHT - RADIUS)
+        angle = random.uniform(0, 2 * math.pi)
+        speed = random.uniform(MIN_SPEED, MAX_SPEED)
+        self.vx = math.cos(angle) * speed
+        self.vy = math.sin(angle) * speed
+
+    def update(self, dt: float):
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+
+        # Bounce off walls
+        if self.x < RADIUS:
+            self.x = RADIUS
+            self.vx = abs(self.vx)
+        elif self.x > WIDTH - RADIUS:
+            self.x = WIDTH - RADIUS
+            self.vx = -abs(self.vx)
+
+        if self.y < RADIUS:
+            self.y = RADIUS
+            self.vy = abs(self.vy)
+        elif self.y > HEIGHT - RADIUS:
+            self.y = HEIGHT - RADIUS
+            self.vy = -abs(self.vy)
+
+
+def check_collision(a: Creature, b: Creature) -> bool:
+    dx = a.x - b.x
+    dy = a.y - b.y
+    return dx * dx + dy * dy < (RADIUS * 2) ** 2
+
+
+def resolve_collision(a: Creature, b: Creature):
+    """Elastic-ish bounce + RPS conversion."""
+    if a.kind == b.kind:
+        # Same type: just bounce
+        dx = a.x - b.x
+        dy = a.y - b.y
+        dist = math.sqrt(dx * dx + dy * dy) or 0.01
+        nx, ny = dx / dist, dy / dist
+
+        # Separate overlapping
+        overlap = RADIUS * 2 - dist
+        if overlap > 0:
+            a.x += nx * overlap * 0.5
+            a.y += ny * overlap * 0.5
+            b.x -= nx * overlap * 0.5
+            b.y -= ny * overlap * 0.5
+
+        # Swap velocity components along collision normal
+        rel_v = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+        a.vx -= rel_v * nx
+        a.vy -= rel_v * ny
+        b.vx += rel_v * nx
+        b.vy += rel_v * ny
+        return
+
+    # RPS logic: winner converts loser
+    if BEATS[a.kind] == b.kind:
+        # a wins, b converts
+        b.kind = a.kind
+    elif BEATS[b.kind] == a.kind:
+        # b wins, a converts
+        a.kind = b.kind
+
+    # Bounce apart
+    dx = a.x - b.x
+    dy = a.y - b.y
+    dist = math.sqrt(dx * dx + dy * dy) or 0.01
+    nx, ny = dx / dist, dy / dist
+    overlap = RADIUS * 2 - dist
+    if overlap > 0:
+        a.x += nx * overlap * 0.5
+        a.y += ny * overlap * 0.5
+        b.x -= nx * overlap * 0.5
+        b.y -= ny * overlap * 0.5
+    rel_v = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+    a.vx -= rel_v * nx
+    a.vy -= rel_v * ny
+    b.vx += rel_v * nx
+    b.vy += rel_v * ny
+
+
+def build_grid(creatures, cell_size):
+    """Spatial hash grid for O(n) collision detection."""
+    grid = {}
+    for c in creatures:
+        cx, cy = int(c.x // cell_size), int(c.y // cell_size)
+        grid.setdefault((cx, cy), []).append(c)
+    return grid
+
+
+def main():
+    pygame.init()
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    pygame.display.set_caption("✂️🪨📃 Rock Paper Scissors Battle")
+    clock = pygame.time.Clock()
+
+    label_font = pygame.font.SysFont("Arial,Helvetica", 16, bold=True)
+    hud_font = pygame.font.SysFont("Arial,Helvetica", 22, bold=True)
+    win_font = pygame.font.SysFont("Arial,Helvetica", 52, bold=True)
+
+    # Spawn creatures
+    creatures = []
+    for kind in (ROCK, PAPER, SCISSORS):
+        for _ in range(NUM_EACH):
+            creatures.append(Creature(kind))
+
+    cell_size = RADIUS * 4
+    running = True
+
+    while running:
+        dt = clock.tick(FPS) / 1000.0
+        dt = min(dt, 0.05)  # clamp to avoid physics explosions
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                running = False
+
+        # Update positions
+        for c in creatures:
+            c.update(dt)
+
+        # Collision detection via spatial hashing
+        grid = build_grid(creatures, cell_size)
+        checked = set()
+        for (gx, gy), cell in grid.items():
+            # Check this cell and neighbors
+            neighbors = []
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    neighbors.extend(grid.get((gx + dx, gy + dy), []))
+            for i, a in enumerate(cell):
+                for b in neighbors:
+                    if a is b:
+                        continue
+                    pair = (id(a), id(b)) if id(a) < id(b) else (id(b), id(a))
+                    if pair in checked:
+                        continue
+                    checked.add(pair)
+                    if check_collision(a, b):
+                        resolve_collision(a, b)
+
+        # --- Draw ---
+        screen.fill(BG_COLOR)
+
+        for c in creatures:
+            color = COLORS[c.kind]
+            pos = (int(c.x), int(c.y))
+            pygame.draw.circle(screen, color, pos, RADIUS)
+            pygame.draw.circle(screen, (255, 255, 255), pos, RADIUS, 2)
+            text = label_font.render(LABELS[c.kind], True, (255, 255, 255))
+            rect = text.get_rect(center=pos)
+            screen.blit(text, rect)
+
+        # HUD: count of each type
+        counts = {ROCK: 0, PAPER: 0, SCISSORS: 0}
+        for c in creatures:
+            counts[c.kind] += 1
+
+        hud_x = 10
+        for kind in (ROCK, PAPER, SCISSORS):
+            pygame.draw.circle(screen, COLORS[kind], (hud_x + 10, 18), 8)
+            label = hud_font.render(f" {DISPLAY_NAMES[kind]}: {counts[kind]}", True, COLORS[kind])
+            screen.blit(label, (hud_x + 20, 6))
+            hud_x += label.get_width() + 40
+
+        # Check for winner
+        alive_types = [k for k, v in counts.items() if v > 0]
+        if len(alive_types) == 1:
+            winner = alive_types[0]
+            win_text = f"{DISPLAY_NAMES[winner].upper()} WINS!"
+            win_surface = win_font.render(win_text, True, COLORS[winner])
+            rect = win_surface.get_rect(center=(WIDTH // 2, HEIGHT // 2))
+            backdrop = pygame.Surface((rect.width + 40, rect.height + 20), pygame.SRCALPHA)
+            backdrop.fill((0, 0, 0, 180))
+            screen.blit(backdrop, (rect.x - 20, rect.y - 10))
+            screen.blit(win_surface, rect)
+
+        pygame.display.flip()
+
+    pygame.quit()
+    sys.exit()
+
+
+if __name__ == "__main__":
+    main()
