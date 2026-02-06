@@ -225,23 +225,34 @@ def main():
         surf.blit(text, text.get_rect(center=(center, center)))
         sprite_cache[kind] = surf
 
-    # Spawn creatures — each kind shares one random direction, same speed
-    creatures = []
-    speed = (MIN_SPEED + MAX_SPEED) / 2
-    for kind in (ROCK, PAPER, SCISSORS):
-        angle = random.uniform(0, 2 * math.pi)
-        vx = math.cos(angle) * speed
-        vy = math.sin(angle) * speed
-        for _ in range(NUM_EACH):
-            creatures.append(Creature(kind, vx, vy))
+    def spawn_creatures():
+        creatures = []
+        speed = (MIN_SPEED + MAX_SPEED) / 2
+        for kind in (ROCK, PAPER, SCISSORS):
+            angle = random.uniform(0, 2 * math.pi)
+            vx = math.cos(angle) * speed
+            vy = math.sin(angle) * speed
+            for _ in range(NUM_EACH):
+                creatures.append(Creature(kind, vx, vy))
+        return creatures
 
+    def reset_history():
+        return {ROCK: deque(maxlen=max_points), PAPER: deque(maxlen=max_points),
+                SCISSORS: deque(maxlen=max_points)}
+
+    creatures = spawn_creatures()
     cell_size = RADIUS * 4
     max_points = ARENA_W - 80  # matches chart_w
-    history = {ROCK: deque(maxlen=max_points), PAPER: deque(maxlen=max_points),
-               SCISSORS: deque(maxlen=max_points)}
+    history = reset_history()
     chart_surface = pygame.Surface((WIDTH, CHART_H))
     chart_frame_counter = 0
     CHART_UPDATE_INTERVAL = 3
+
+    # Restart button
+    btn_text = hud_font.render("Restart", True, (255, 255, 255))
+    btn_w, btn_h = btn_text.get_width() + 20, btn_text.get_height() + 8
+    btn_rect = pygame.Rect(WIDTH - btn_w - 120, ARENA_H + (HUD_HEIGHT - btn_h) // 2, btn_w, btn_h)
+
     running = True
 
     while running:
@@ -253,6 +264,12 @@ def main():
                 running = False
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 running = False
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if btn_rect.collidepoint(event.pos):
+                    creatures = spawn_creatures()
+                    history = reset_history()
+                    chart_surface.fill((25, 25, 35))
+                    chart_frame_counter = 0
 
         # Update positions
         for c in creatures:
@@ -310,6 +327,14 @@ def main():
             label = hud_font.render(f" {DISPLAY_NAMES[kind]}: {counts[kind]}", True, COLORS[kind])
             screen.blit(label, (hud_x + 20, hud_y))
             hud_x += label.get_width() + 40
+
+        # Restart button
+        mouse_pos = pygame.mouse.get_pos()
+        btn_hover = btn_rect.collidepoint(mouse_pos)
+        btn_color = (80, 80, 100) if btn_hover else (55, 55, 70)
+        pygame.draw.rect(screen, btn_color, btn_rect, border_radius=4)
+        pygame.draw.rect(screen, (120, 120, 140), btn_rect, 1, border_radius=4)
+        screen.blit(btn_text, (btn_rect.x + 10, btn_rect.y + 4))
 
         # FPS display
         fps_text = hud_font.render(f"FPS: {int(clock.get_fps())}", True, (160, 160, 180))
