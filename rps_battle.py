@@ -1,7 +1,7 @@
 """
 Rock-Paper-Scissors Battle Royale
 剪刀✂️ > 布📃 > 石头🪨 > 剪刀✂️
-Each type has 25 creatures. On collision, the loser converts to the winner's type.
+Each type has 33 creatures. On collision, the loser converts to the winner's type.
 """
 
 import gc
@@ -18,7 +18,7 @@ HUD_HEIGHT = 40
 ARENA_W, ARENA_H = 1600, 1200
 CHART_H = 150
 WIDTH, HEIGHT = ARENA_W, ARENA_H + HUD_HEIGHT + CHART_H
-NUM_EACH = 25
+NUM_EACH = 33
 N = NUM_EACH * 3
 RADIUS = 12
 COLLISION_DIST_SQ = (RADIUS * 2) ** 2
@@ -192,6 +192,12 @@ def main():
     cached_winner = None
     cached_win_surfaces = None
 
+    start_ticks = pygame.time.get_ticks()
+    frozen_elapsed = None  # set when a winner is declared
+    cached_time_text = None
+    cached_time_seconds = -1
+
+    game_over = False
     running = True
     gc_counter = 0
 
@@ -213,59 +219,64 @@ def main():
                     prev_counts = None
                     cached_winner = None
                     cached_win_surfaces = None
+                    start_ticks = pygame.time.get_ticks()
+                    frozen_elapsed = None
+                    cached_time_seconds = -1
+                    game_over = False
 
-        # --- Zero-allocation position update + wall bounce ---
-        np.multiply(vel, dt, out=vel_dt_buf)
-        np.add(pos, vel_dt_buf, out=pos)
-        # Bounce: where pos < low → vel = |vel|; where pos > high → vel = -|vel|
-        np.less(pos, WALL_LOW, out=mask_lo_buf)
-        np.greater(pos, WALL_HIGH, out=mask_hi_buf)
-        np.abs(vel, out=abs_vel_buf)
-        np.copyto(vel, abs_vel_buf, where=mask_lo_buf)
-        np.negative(abs_vel_buf, out=abs_vel_buf)
-        np.copyto(vel, abs_vel_buf, where=mask_hi_buf)
-        np.clip(pos, WALL_LOW, WALL_HIGH, out=pos)
+        if not game_over:
+            # --- Zero-allocation position update + wall bounce ---
+            np.multiply(vel, dt, out=vel_dt_buf)
+            np.add(pos, vel_dt_buf, out=pos)
+            # Bounce: where pos < low → vel = |vel|; where pos > high → vel = -|vel|
+            np.less(pos, WALL_LOW, out=mask_lo_buf)
+            np.greater(pos, WALL_HIGH, out=mask_hi_buf)
+            np.abs(vel, out=abs_vel_buf)
+            np.copyto(vel, abs_vel_buf, where=mask_lo_buf)
+            np.negative(abs_vel_buf, out=abs_vel_buf)
+            np.copyto(vel, abs_vel_buf, where=mask_hi_buf)
+            np.clip(pos, WALL_LOW, WALL_HIGH, out=pos)
 
-        # --- Zero-allocation collision detection ---
-        np.subtract(pos[:, np.newaxis, :], pos[np.newaxis, :, :], out=diff_buf)
-        np.einsum('ijk,ijk->ij', diff_buf, diff_buf, out=dist_sq_buf)
-        np.fill_diagonal(dist_sq_buf, np.inf)
-        np.less(dist_sq_buf, COLLISION_DIST_SQ, out=coll_mask_buf)
-        coll_mask_buf[tril_idx] = False
-        i_arr, j_arr = np.where(coll_mask_buf)
+            # --- Zero-allocation collision detection ---
+            np.subtract(pos[:, np.newaxis, :], pos[np.newaxis, :, :], out=diff_buf)
+            np.einsum('ijk,ijk->ij', diff_buf, diff_buf, out=dist_sq_buf)
+            np.fill_diagonal(dist_sq_buf, np.inf)
+            np.less(dist_sq_buf, COLLISION_DIST_SQ, out=coll_mask_buf)
+            coll_mask_buf[tril_idx] = False
+            i_arr, j_arr = np.where(coll_mask_buf)
 
-        # --- Collision resolution ---
-        two_r = RADIUS * 2
-        for idx in range(len(i_arr)):
-            i = int(i_arr[idx])
-            j = int(j_arr[idx])
-            dx = pos[i, 0] - pos[j, 0]
-            dy = pos[i, 1] - pos[j, 1]
-            dsq = dx * dx + dy * dy
-            if dsq >= COLLISION_DIST_SQ:
-                continue
-            ki = kinds[i]
-            kj = kinds[j]
-            if ki != kj:
-                if BEATS_ARR[ki] == kj:
-                    kinds[j] = ki
-                elif BEATS_ARR[kj] == ki:
-                    kinds[i] = kj
-            dist = math.sqrt(dsq) if dsq > 0 else 0.01
-            nx = dx / dist
-            ny = dy / dist
-            overlap = two_r - dist
-            if overlap > 0:
-                half_ov = overlap * 0.5
-                pos[i, 0] += nx * half_ov
-                pos[i, 1] += ny * half_ov
-                pos[j, 0] -= nx * half_ov
-                pos[j, 1] -= ny * half_ov
-            rel_v = (vel[i, 0] - vel[j, 0]) * nx + (vel[i, 1] - vel[j, 1]) * ny
-            vel[i, 0] -= rel_v * nx
-            vel[i, 1] -= rel_v * ny
-            vel[j, 0] += rel_v * nx
-            vel[j, 1] += rel_v * ny
+            # --- Collision resolution ---
+            two_r = RADIUS * 2
+            for idx in range(len(i_arr)):
+                i = int(i_arr[idx])
+                j = int(j_arr[idx])
+                dx = pos[i, 0] - pos[j, 0]
+                dy = pos[i, 1] - pos[j, 1]
+                dsq = dx * dx + dy * dy
+                if dsq >= COLLISION_DIST_SQ:
+                    continue
+                ki = kinds[i]
+                kj = kinds[j]
+                if ki != kj:
+                    if BEATS_ARR[ki] == kj:
+                        kinds[j] = ki
+                    elif BEATS_ARR[kj] == ki:
+                        kinds[i] = kj
+                dist = math.sqrt(dsq) if dsq > 0 else 0.01
+                nx = dx / dist
+                ny = dy / dist
+                overlap = two_r - dist
+                if overlap > 0:
+                    half_ov = overlap * 0.5
+                    pos[i, 0] += nx * half_ov
+                    pos[i, 1] += ny * half_ov
+                    pos[j, 0] -= nx * half_ov
+                    pos[j, 1] -= ny * half_ov
+                rel_v = (vel[i, 0] - vel[j, 0]) * nx + (vel[i, 1] - vel[j, 1]) * ny
+                vel[i, 0] -= rel_v * nx
+                vel[i, 1] -= rel_v * ny
+                vel[j, 0] += rel_v * nx
+                vel[j, 1] += rel_v * ny
 
         # --- Draw ---
         screen.fill(BG_COLOR)
@@ -315,17 +326,33 @@ def main():
         pygame.draw.rect(screen, (120, 120, 140), btn_rect, 1, border_radius=4)
         screen.blit(btn_text, (btn_rect.x + 10, btn_rect.y + 4))
 
+        # Elapsed time display
+        if frozen_elapsed is not None:
+            elapsed_s = frozen_elapsed
+        else:
+            elapsed_s = (pygame.time.get_ticks() - start_ticks) / 1000.0
+        display_seconds = int(elapsed_s)
+        if display_seconds != cached_time_seconds:
+            cached_time_seconds = display_seconds
+            mins, secs = divmod(display_seconds, 60)
+            cached_time_text = hud_font.render(
+                f"{mins:02d}:{secs:02d}", True, (220, 200, 100))
+        screen.blit(cached_time_text, (btn_rect.x - cached_time_text.get_width() - 20, hud_y))
+
         # FPS display
         fps_update_counter += 1
         if fps_update_counter >= 30:
             fps_update_counter = 0
             cached_fps_text = hud_font.render(
                 f"FPS: {int(clock.get_fps())}", True, (160, 160, 180))
-        screen.blit(cached_fps_text, (btn_rect.x - cached_fps_text.get_width() - 20, hud_y))
+        screen.blit(cached_fps_text, (btn_rect.x - cached_fps_text.get_width() - cached_time_text.get_width() - 40, hud_y))
 
         # Check for winner
         alive_types = np.where(counts_arr > 0)[0]
         if len(alive_types) == 1:
+            game_over = True
+            if frozen_elapsed is None:
+                frozen_elapsed = (pygame.time.get_ticks() - start_ticks) / 1000.0
             winner = int(alive_types[0])
             if cached_winner != winner:
                 cached_winner = winner
