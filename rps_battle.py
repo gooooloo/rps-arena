@@ -12,7 +12,7 @@ from collections import deque
 
 # --- Config ---
 HUD_HEIGHT = 40
-ARENA_W, ARENA_H = 900, 700
+ARENA_W, ARENA_H = 1600, 1200
 CHART_H = 150
 WIDTH, HEIGHT = ARENA_W, ARENA_H + HUD_HEIGHT + CHART_H
 NUM_EACH = 25
