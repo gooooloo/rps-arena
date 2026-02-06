@@ -324,19 +324,26 @@ def main():
     chart_font = pygame.font.SysFont("Arial,Helvetica", 14)
     mini_chart_font = pygame.font.SysFont("Arial,Helvetica", 12)
 
-    # Restart button (static across games)
+    # HUD buttons (static across games)
     btn_text = hud_font.render("Restart", True, (255, 255, 255))
     btn_w, btn_h = btn_text.get_width() + 20, btn_text.get_height() + 8
     btn_rect = pygame.Rect(WIDTH - btn_w - 10, ARENA_H + (HUD_HEIGHT - btn_h) // 2, btn_w, btn_h)
 
+    home_text = hud_font.render("Home", True, (255, 255, 255))
+    home_w = home_text.get_width() + 20
+    home_rect = pygame.Rect(btn_rect.x - home_w - 8, ARENA_H + (HUD_HEIGHT - btn_h) // 2, home_w, btn_h)
+
     # --- Outer loop: config screen → game → back to config ---
+    restart_game = False
     while True:
-        # Re-enable GC during config screen (no performance concern)
-        gc.enable()
-        result = config_screen(screen, clock, label_font, hud_font)
-        if result is None:
-            break
-        counts, sizes = result
+        if not restart_game:
+            # Re-enable GC during config screen (no performance concern)
+            gc.enable()
+            result = config_screen(screen, clock, label_font, hud_font)
+            if result is None:
+                break
+            counts, sizes = result
+        restart_game = False
         gc.disable()
 
         n_total = sum(counts)
@@ -423,6 +430,9 @@ def main():
                     sys.exit()
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if btn_rect.collidepoint(event.pos):
+                        restart_game = True
+                        game_running = False  # restart with same settings
+                    elif home_rect.collidepoint(event.pos):
                         game_running = False  # back to config screen
 
             if not game_running:
@@ -507,15 +517,16 @@ def main():
             # Count each type
             counts_arr = np.bincount(kinds, minlength=3)
 
-            # Record history and draw charts (throttled)
-            chart_frame_counter += 1
-            if chart_frame_counter >= CHART_UPDATE_INTERVAL:
-                chart_frame_counter = 0
-                for kind in range(3):
-                    val = int(counts_arr[kind])
-                    history[kind].append(val)
-                    full_history[kind].append(val)
-                draw_charts(chart_surface, history, full_history, chart_statics, n_total)
+            # Record history and draw charts (throttled; freeze on game over)
+            if not game_over:
+                chart_frame_counter += 1
+                if chart_frame_counter >= CHART_UPDATE_INTERVAL:
+                    chart_frame_counter = 0
+                    for kind in range(3):
+                        val = int(counts_arr[kind])
+                        history[kind].append(val)
+                        full_history[kind].append(val)
+                    draw_charts(chart_surface, history, full_history, chart_statics, n_total)
             screen.blit(chart_surface, (0, ARENA_H + HUD_HEIGHT))
 
             # HUD
@@ -535,8 +546,17 @@ def main():
                 screen.blit(label, (hud_x + 20, hud_y))
                 hud_x += label.get_width() + 40
 
-            # Restart button
+            # HUD buttons
             mouse_pos = pygame.mouse.get_pos()
+
+            # Home button
+            home_hover = home_rect.collidepoint(mouse_pos)
+            home_color = (80, 80, 100) if home_hover else (55, 55, 70)
+            pygame.draw.rect(screen, home_color, home_rect, border_radius=4)
+            pygame.draw.rect(screen, (120, 120, 140), home_rect, 1, border_radius=4)
+            screen.blit(home_text, (home_rect.x + 10, home_rect.y + 4))
+
+            # Restart button
             btn_hover = btn_rect.collidepoint(mouse_pos)
             btn_color = (80, 80, 100) if btn_hover else (55, 55, 70)
             pygame.draw.rect(screen, btn_color, btn_rect, border_radius=4)
@@ -554,7 +574,7 @@ def main():
                 mins, secs = divmod(display_seconds, 60)
                 cached_time_text = hud_font.render(
                     f"{mins:02d}:{secs:02d}", True, (220, 200, 100))
-            screen.blit(cached_time_text, (btn_rect.x - cached_time_text.get_width() - 20, hud_y))
+            screen.blit(cached_time_text, (home_rect.x - cached_time_text.get_width() - 20, hud_y))
 
             # FPS display
             fps_update_counter += 1
@@ -562,7 +582,7 @@ def main():
                 fps_update_counter = 0
                 cached_fps_text = hud_font.render(
                     f"FPS: {int(clock.get_fps())}", True, (160, 160, 180))
-            screen.blit(cached_fps_text, (btn_rect.x - cached_fps_text.get_width() - cached_time_text.get_width() - 40, hud_y))
+            screen.blit(cached_fps_text, (home_rect.x - cached_fps_text.get_width() - cached_time_text.get_width() - 40, hud_y))
 
             # Check for winner
             alive_types = np.where(counts_arr > 0)[0]
