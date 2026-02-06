@@ -8,6 +8,7 @@ import pygame
 import random
 import math
 import sys
+from collections import deque
 
 # --- Config ---
 HUD_HEIGHT = 40
@@ -143,27 +144,25 @@ def build_grid(creatures, cell_size):
     return grid
 
 
-def draw_chart(screen, history, chart_font):
-    """Draw a population history line chart below the HUD."""
-    top = ARENA_H + HUD_HEIGHT
+def draw_chart(surf, history, chart_font):
+    """Draw a population history line chart onto an off-screen surface."""
     pad_x, pad_y = 40, 10
     chart_x = pad_x
-    chart_y = top + pad_y + 16  # room for title
+    chart_y = pad_y + 16  # room for title
     chart_w = WIDTH - pad_x * 2
     chart_h = CHART_H - pad_y * 2 - 16
-    max_points = chart_w  # one pixel per data point
 
     # Background
-    pygame.draw.rect(screen, (25, 25, 35), (0, top, WIDTH, CHART_H))
-    # Separator line
-    pygame.draw.line(screen, (80, 80, 100), (0, top), (WIDTH, top), 2)
+    surf.fill((25, 25, 35))
+    # Separator line at top
+    pygame.draw.line(surf, (80, 80, 100), (0, 0), (WIDTH, 0), 2)
 
     # Title
     title = chart_font.render("Population", True, (200, 200, 210))
-    screen.blit(title, ((WIDTH - title.get_width()) // 2, top + 2))
+    surf.blit(title, ((WIDTH - title.get_width()) // 2, 2))
 
     # Chart border
-    pygame.draw.rect(screen, (60, 60, 80), (chart_x, chart_y, chart_w, chart_h), 1)
+    pygame.draw.rect(surf, (60, 60, 80), (chart_x, chart_y, chart_w, chart_h), 1)
 
     # Y-axis labels
     total = NUM_EACH * 3
@@ -171,27 +170,23 @@ def draw_chart(screen, history, chart_font):
         val = int(total * (1 - frac))
         y = chart_y + int(chart_h * frac)
         lbl = chart_font.render(str(val), True, (120, 120, 140))
-        screen.blit(lbl, (chart_x - lbl.get_width() - 4, y - lbl.get_height() // 2))
-        pygame.draw.line(screen, (50, 50, 65), (chart_x, y), (chart_x + chart_w, y), 1)
+        surf.blit(lbl, (chart_x - lbl.get_width() - 4, y - lbl.get_height() // 2))
+        pygame.draw.line(surf, (50, 50, 65), (chart_x, y), (chart_x + chart_w, y), 1)
 
     # Draw lines for each type
-    if len(history[ROCK]) < 2:
+    n = len(history[ROCK])
+    if n < 2:
         return
 
-    # Determine visible window
-    n = len(history[ROCK])
-    start = max(0, n - max_points)
-    visible = n - start
-
     for kind in (ROCK, PAPER, SCISSORS):
-        data = history[kind][start:]
+        data = history[kind]
         points = []
         for i, val in enumerate(data):
-            px = chart_x + int(i * chart_w / max(visible - 1, 1))
+            px = chart_x + int(i * chart_w / max(n - 1, 1))
             py = chart_y + chart_h - int(val * chart_h / total)
             points.append((px, py))
         if len(points) >= 2:
-            pygame.draw.lines(screen, COLORS[kind], False, points, 2)
+            pygame.draw.lines(surf, COLORS[kind], False, points, 2)
 
 
 def main():
@@ -205,6 +200,31 @@ def main():
     win_font = pygame.font.SysFont("Arial,Helvetica", 52, bold=True)
     chart_font = pygame.font.SysFont("Arial,Helvetica", 14)
 
+    # Pre-render sprite for each creature type (shape + outline + label)
+    sprite_cache = {}
+    sprite_size = RADIUS * 2 + 4  # 2px padding for outline
+    for kind in (ROCK, PAPER, SCISSORS):
+        surf = pygame.Surface((sprite_size, sprite_size), pygame.SRCALPHA)
+        center = sprite_size // 2
+        color = COLORS[kind]
+        shape = SHAPES[kind]
+        r = RADIUS
+        if shape == "circle":
+            pygame.draw.circle(surf, color, (center, center), r)
+            pygame.draw.circle(surf, (255, 255, 255), (center, center), r, 2)
+        elif shape == "square":
+            rect = pygame.Rect(center - r, center - r, r * 2, r * 2)
+            pygame.draw.rect(surf, color, rect)
+            pygame.draw.rect(surf, (255, 255, 255), rect, 2)
+        elif shape == "diamond":
+            pts = [(center, center - r), (center + r, center),
+                   (center, center + r), (center - r, center)]
+            pygame.draw.polygon(surf, color, pts)
+            pygame.draw.polygon(surf, (255, 255, 255), pts, 2)
+        text = label_font.render(LABELS[kind], True, (255, 255, 255))
+        surf.blit(text, text.get_rect(center=(center, center)))
+        sprite_cache[kind] = surf
+
     # Spawn creatures — each kind shares one random direction, same speed
     creatures = []
     speed = (MIN_SPEED + MAX_SPEED) / 2
@@ -216,7 +236,12 @@ def main():
             creatures.append(Creature(kind, vx, vy))
 
     cell_size = RADIUS * 4
-    history = {ROCK: [], PAPER: [], SCISSORS: []}
+    max_points = ARENA_W - 80  # matches chart_w
+    history = {ROCK: deque(maxlen=max_points), PAPER: deque(maxlen=max_points),
+               SCISSORS: deque(maxlen=max_points)}
+    chart_surface = pygame.Surface((WIDTH, CHART_H))
+    chart_frame_counter = 0
+    CHART_UPDATE_INTERVAL = 3
     running = True
 
     while running:
@@ -256,34 +281,24 @@ def main():
         # --- Draw ---
         screen.fill(BG_COLOR)
 
+        half_sprite = sprite_size // 2
         for c in creatures:
-            color = COLORS[c.kind]
-            ix, iy = int(c.x), int(c.y)
-            shape = SHAPES[c.kind]
-            r = RADIUS
-            if shape == "circle":
-                pygame.draw.circle(screen, color, (ix, iy), r)
-                pygame.draw.circle(screen, (255, 255, 255), (ix, iy), r, 2)
-            elif shape == "square":
-                rect = pygame.Rect(ix - r, iy - r, r * 2, r * 2)
-                pygame.draw.rect(screen, color, rect)
-                pygame.draw.rect(screen, (255, 255, 255), rect, 2)
-            elif shape == "diamond":
-                pts = [(ix, iy - r), (ix + r, iy), (ix, iy + r), (ix - r, iy)]
-                pygame.draw.polygon(screen, color, pts)
-                pygame.draw.polygon(screen, (255, 255, 255), pts, 2)
-            text = label_font.render(LABELS[c.kind], True, (255, 255, 255))
-            screen.blit(text, text.get_rect(center=(ix, iy)))
+            screen.blit(sprite_cache[c.kind],
+                         (int(c.x) - half_sprite, int(c.y) - half_sprite))
 
         # Count each type
         counts = {ROCK: 0, PAPER: 0, SCISSORS: 0}
         for c in creatures:
             counts[c.kind] += 1
 
-        # Record history and draw chart
-        for kind in (ROCK, PAPER, SCISSORS):
-            history[kind].append(counts[kind])
-        draw_chart(screen, history, chart_font)
+        # Record history and draw chart (throttled)
+        chart_frame_counter += 1
+        if chart_frame_counter >= CHART_UPDATE_INTERVAL:
+            chart_frame_counter = 0
+            for kind in (ROCK, PAPER, SCISSORS):
+                history[kind].append(counts[kind])
+            draw_chart(chart_surface, history, chart_font)
+        screen.blit(chart_surface, (0, ARENA_H + HUD_HEIGHT))
 
         # HUD in dedicated area below arena
         pygame.draw.rect(screen, HUD_BG, (0, ARENA_H, WIDTH, HUD_HEIGHT))
@@ -295,6 +310,10 @@ def main():
             label = hud_font.render(f" {DISPLAY_NAMES[kind]}: {counts[kind]}", True, COLORS[kind])
             screen.blit(label, (hud_x + 20, hud_y))
             hud_x += label.get_width() + 40
+
+        # FPS display
+        fps_text = hud_font.render(f"FPS: {int(clock.get_fps())}", True, (160, 160, 180))
+        screen.blit(fps_text, (WIDTH - fps_text.get_width() - 10, hud_y))
 
         # Check for winner
         alive_types = [k for k, v in counts.items() if v > 0]
